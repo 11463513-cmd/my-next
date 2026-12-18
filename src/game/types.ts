@@ -80,7 +80,16 @@ export interface MatchConfig {
   difficulty: DifficultyId;
 }
 
+export interface RadarDot {
+  x: number;
+  z: number;
+  team: 0 | 1;
+  player: boolean;
+  ko: boolean;
+}
+
 export interface HudSnapshot {
+  radar: RadarDot[];
   phase: 'kickoff' | 'brawl' | 'over';
   aliveA: number;
   aliveB: number;
