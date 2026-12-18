@@ -1,0 +1,182 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Anton", "Impact", "Arial Black", sans-serif;
+  --font-hud: "Barlow Condensed", "Arial Narrow", "Segoe UI", sans-serif;
+  --color-neon: #22e6ff;
+  --color-hot: #ff2d7a;
+  --color-gold: #ffd166;
+  --color-void: #05060f;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: #05060f;
+  color: #fff;
+  font-family: var(--font-hud);
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+
+* {
+  -webkit-touch-callout: none;
+}
+
+canvas {
+  display: block;
+}
+
+/* ---------- Animations ---------- */
+@keyframes banner-slam {
+  0% {
+    transform: scale(2.4) rotate(-6deg);
+    opacity: 0;
+    filter: blur(14px);
+  }
+  55% {
+    transform: scale(0.94) rotate(-2deg);
+    opacity: 1;
+    filter: blur(0);
+  }
+  70% {
+    transform: scale(1.04) rotate(-2deg);
+  }
+  100% {
+    transform: scale(1) rotate(-2deg);
+    opacity: 1;
+  }
+}
+
+@keyframes siren-flash {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
+@keyframes pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 rgba(34, 230, 255, 0.75);
+  }
+  100% {
+    box-shadow: 0 0 0 18px rgba(34, 230, 255, 0);
+  }
+}
+
+@keyframes float-up {
+  0% {
+    transform: translateY(8px);
+    opacity: 0;
+  }
+  15% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+  85% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-10px);
+    opacity: 0;
+  }
+}
+
+@keyframes holo-shift {
+  0%,
+  100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+}
+
+@keyframes marquee {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+.animate-banner-slam {
+  animation: banner-slam 0.55s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.animate-siren-flash {
+  animation: siren-flash 0.5s ease-in-out infinite;
+}
+.animate-pulse-ring {
+  animation: pulse-ring 1.2s ease-out infinite;
+}
+.animate-float-up {
+  animation: float-up 2.2s ease-out both;
+}
+.animate-holo-shift {
+  background-size: 220% 220%;
+  animation: holo-shift 5s ease-in-out infinite;
+}
+.animate-marquee {
+  animation: marquee 22s linear infinite;
+}
+
+.font-display {
+  font-family: var(--font-display);
+  letter-spacing: 0.02em;
+}
+.font-hud {
+  font-family: var(--font-hud);
+}
+
+.text-stroke {
+  -webkit-text-stroke: 2px rgba(0, 0, 0, 0.85);
+  paint-order: stroke fill;
+}
+
+.glass {
+  background: rgba(8, 14, 30, 0.55);
+  backdrop-filter: blur(14px) saturate(1.4);
+  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  border: 1px solid rgba(120, 200, 255, 0.22);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.glass-strong {
+  background: rgba(5, 10, 24, 0.78);
+  backdrop-filter: blur(18px) saturate(1.5);
+  -webkit-backdrop-filter: blur(18px) saturate(1.5);
+  border: 1px solid rgba(120, 200, 255, 0.28);
+  box-shadow: 0 12px 44px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+.grain::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.09;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.7) 0.5px, transparent 0.5px);
+  background-size: 3px 3px;
+}
+
+.no-touch-scroll {
+  touch-action: none;
+}
+
+.scrollbar-none {
+  scrollbar-width: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
