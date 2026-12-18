@@ -245,8 +245,7 @@ function TopButton({
     <button
       type="button"
       onClick={onClick}
-      onPointerDown={(e) => e.preventDefault()}
-      className={`pointer-events-auto rounded-xl glass px-2 py-1.5 sm:px-3 sm:py-2 font-hud font-bold text-[9px] sm:text-[11px] tracking-[0.12em] whitespace-nowrap transition-all duration-100 active:scale-95 hover:bg-white/12 ${
+      className={`pointer-events-auto touch-manipulation rounded-xl glass px-2 py-1.5 sm:px-3 sm:py-2 font-hud font-bold text-[9px] sm:text-[11px] tracking-[0.12em] whitespace-nowrap transition-[background-color,box-shadow,transform] duration-100 active:scale-95 hover:bg-white/12 ${
         active ? 'text-[#04131c]' : 'text-cyan-50'
       }`}
       style={
