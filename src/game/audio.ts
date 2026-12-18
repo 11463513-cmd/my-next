@@ -138,7 +138,7 @@ export class Sfx {
     this.burst({ dur: 0.16, type: 'bandpass', freq: 900, sweepTo: 2600, gain: 0.3, q: 1.2 });
   }
 
-  ~kick() {
+  kick() {
     this.whoosh();
   }
 
