@@ -2,9 +2,10 @@ import * as THREE from 'three';
 import { arenaById, difficultyById, statMul, teamById } from './data';
 import { BOUND_X, BOUND_Z, GRAVITY, GOAL_H, GOAL_HZ, GOAL_X, KICKOFF_TIME, PITCH_HX, PITCH_HZ, TEAM_SIZE } from './constants';
 import type { ActionName, CameraMode, HudSnapshot, InputState, MatchConfig, TeamDef } from './types';
-import { animateRig, createPlayerRig, type AnimState, type PlayerRig, type RigLook } from './playerModel';
+import { animateRig, applyBlood, createPlayerRig, type AnimState, type PlayerRig, type RigLook } from './playerModel';
 import { buildArena, type ArenaBuild } from './arena';
 import { Sfx } from './audio';
+import { BloodFX } from './blood';
 
 type FState = 'idle' | 'run' | 'punch' | 'kick' | 'dive' | 'slam' | 'finisher' | 'block' | 'stun' | 'grabbed' | 'ko' | 'climb' | 'air';
 
@@ -44,6 +45,11 @@ interface Fighter {
   fallProgress: number;
   koT: number;
   hitFlash: number;
+  blood: number;
+  bloodApplied: number;
+  tumbleA: number;
+  tumbleV: number;
+  bounce: number;
   isPlayer: boolean;
   scale: number;
   dmgMul: number;
@@ -60,6 +66,8 @@ export interface EngineOptions {
   onHud: (h: HudSnapshot) => void;
   onError?: (msg: string) => void;
 }
+
+const COMBAT_DURABILITY = 0.3; // global damage scale → long, gruelling brawls
 
 const FORMATION: [number, number][] = [
   [-10.5, 0],
@@ -299,6 +307,7 @@ export class BrawlEngine {
   private ball: THREE.Mesh;
   private ballVel = new THREE.Vector3();
   private fx: Fx;
+  private blood: BloodFX;
 
   private fighters: Fighter[] = [];
   private controlledId = 0;
@@ -351,11 +360,11 @@ export class BrawlEngine {
     this.opts = opts;
 
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: opts.quality === 'high', powerPreference: 'high-performance', alpha: false });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, opts.quality === 'high' ? 1.7 : 1.0));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, opts.quality === 'high' ? 2 : 1.25));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.04;
+    this.renderer.toneMappingExposure = 1.16;
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(62, 1, 0.08, 950);
@@ -375,6 +384,7 @@ export class BrawlEngine {
     this.scene.add(this.ball);
 
     this.fx = new Fx(this.scene);
+    this.blood = new BloodFX(this.scene);
 
     this.camYaw = Math.PI / 2;
     this.spawnTeams(opts.config);
@@ -444,6 +454,7 @@ export class BrawlEngine {
     this.fx.dispose();
     this.scene.remove(this.fx.mesh);
     for (const s of this.fx.shocks) this.scene.remove(s.mesh);
+    this.blood.dispose();
     if (this.arenaBuild && this.arenaBuild.root.parent) {
       this.scene.remove(this.arenaBuild.root);
       this.arenaBuild.dispose();
@@ -455,6 +466,7 @@ export class BrawlEngine {
     this.disposeWorld();
     this.ball = this.rebuildBall();
     this.fx = new Fx(this.scene);
+    this.blood = new BloodFX(this.scene);
     this.phase = 'kickoff';
     this.kickoffT = KICKOFF_TIME;
     this.elapsed = 0;
@@ -564,6 +576,11 @@ export class BrawlEngine {
           fallProgress: 0,
           koT: 0,
           hitFlash: 0,
+          blood: 0,
+          bloodApplied: 0,
+          tumbleA: 0,
+          tumbleV: 0,
+          bounce: 0,
           isPlayer: id === 0,
           scale: 0.94 + Math.random() * 0.12,
           dmgMul,
@@ -868,6 +885,7 @@ export class BrawlEngine {
     // ---- visuals
     this.syncVisuals(dt);
     this.fx.update(dt);
+    this.blood.update(dt);
     this.arenaBuild.update(dt, this.excite, this.elapsed);
 
     // crowd audio
@@ -989,7 +1007,7 @@ export class BrawlEngine {
         const yGap = Math.abs(a.pos.y - b.pos.y) > 1.4;
         if (d2 < minD * minD && d2 > 0.0001 && !yGap) {
           const d = Math.sqrt(d2);
-          const push = (minD - d) * 0.5;
+          const push = (minD - d) * (a.team === b.team ? 0.68 : 0.5);
           const nx = dx / d;
           const nz = dz / d;
           a.pos.x -= nx * push;
@@ -1082,7 +1100,7 @@ export class BrawlEngine {
     this.combo++;
     this.comboT = 2.6;
     if (this.combo > this.bestCombo) this.bestCombo = this.combo;
-    this.finisher = Math.min(100, this.finisher + dmg * 0.95 + 3.5);
+    this.finisher = Math.min(100, this.finisher + dmg * 2.2 + 5.5);
     this.hudDirty = true;
   }
 
@@ -1169,13 +1187,53 @@ export class BrawlEngine {
   }
 
   // ------------------------------------------------------------ control: AI
+  private targetOccupancy(team: 0 | 1) {
+    const m = new Map<number, number>();
+    for (const f of this.fighters) {
+      if (f.team !== team || !f.alive || f.ai.targetId < 0) continue;
+      const t = this.fighters[f.ai.targetId];
+      if (!t || t.id === f.id || !t.alive) continue;
+      m.set(t.id, (m.get(t.id) ?? 0) + 1);
+    }
+    return m;
+  }
+
+  private separationPush(f: Fighter): { x: number; z: number } {
+    let sx = 0;
+    let sz = 0;
+    for (const o of this.fighters) {
+      if (o.id === f.id || o.team !== f.team || !o.alive || o.state === 'ko') continue;
+      const dx = f.pos.x - o.pos.x;
+      const dz = f.pos.z - o.pos.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 > 0.0001 && d2 < 5.3) {
+        const d = Math.sqrt(d2);
+        const w = (2.3 - d) / 2.3;
+        sx += (dx / d) * w;
+        sz += (dz / d) * w;
+      }
+    }
+    return { x: sx, z: sz };
+  }
+
   private pickNearestEnemy(f: Fighter): Fighter | null {
+    // Duel distribution: mirrored-lane duel first, then the least-crowded
+    // enemy, with a penalty for the centre pile-up and a bias toward the
+    // fighter's own lane so the 22-man war spreads across the whole pitch.
+    const counts = this.targetOccupancy(f.team);
+    const mirror = this.fighters[(f.team === 0 ? 1 : 0) * TEAM_SIZE + f.slot];
+    const anchorX = f.homeX * 0.35;
+    const anchorZ = f.homeZ;
     let best: Fighter | null = null;
     let bestScore = 1e9;
     for (const o of this.fighters) {
       if (o.team === f.team || !o.alive || o.state === 'ko' || o.state === 'grabbed') continue;
       const d = Math.hypot(o.pos.x - f.pos.x, o.pos.z - f.pos.z);
-      const score = d + Math.random() * 3;
+      const crowd = (counts.get(o.id) ?? 0) * 11;
+      const centre = Math.max(0, 1 - Math.hypot(o.pos.x, o.pos.z) / 17) * 8;
+      const laneBias = Math.hypot(o.pos.x - anchorX, (o.pos.z - anchorZ) * 1.6) * 0.35;
+      const mirrorBonus = mirror && mirror.id === o.id && mirror.alive ? -7 : 0;
+      const score = d * 0.8 + crowd + centre + laneBias + mirrorBonus + Math.random() * 2;
       if (score < bestScore) {
         bestScore = score;
         best = o;
@@ -1208,15 +1266,30 @@ export class BrawlEngine {
       }
     }
 
-    // kickoff: everybody races for the ball
+    // kickoff: only the two brightest sprinters chase the ball; everyone else
+    // breaks into their mirrored lane so the brawl starts spread across the pitch
     if (this.phase === 'kickoff') {
       const bx = this.ball.position.x - f.pos.x;
       const bz = this.ball.position.z - f.pos.z;
       const bd = Math.hypot(bx, bz);
-      if (bd > 0.25) this.moveFighter(f, bx, bz, true, dt);
-      else {
-        f.vel.x *= 0.9;
-        f.vel.z *= 0.9;
+      if (f.slot <= 1) {
+        if (bd > 0.25) this.moveFighter(f, bx, bz, true, dt);
+        else {
+          f.vel.x *= 0.9;
+          f.vel.z *= 0.9;
+        }
+      } else {
+        const enemy = this.fighters[(f.team === 0 ? 1 : 0) * TEAM_SIZE + f.slot];
+        const lx = (f.homeX + enemy.homeX) * 0.5 - f.pos.x;
+        const lz = f.homeZ * 0.7 - f.pos.z;
+        const ld = Math.hypot(lx, lz);
+        if (ld > 1.1) this.moveFighter(f, lx, lz, ld > 8, dt);
+        else {
+          const k = Math.exp(-9 * dt);
+          f.vel.x *= k;
+          f.vel.z *= k;
+          this.faceYaw(f, Math.atan2(enemy.pos.x - f.pos.x, enemy.pos.z - f.pos.z), 6, dt);
+        }
       }
       return;
     }
@@ -1271,7 +1344,7 @@ export class BrawlEngine {
       f.vel.z *= k;
 
       if (f.ai.think <= 0) {
-        f.ai.think = (0.4 + Math.random() * 0.5) / Math.max(0.5, aggro);
+        f.ai.think = (0.55 + Math.random() * 0.6) / Math.max(0.5, aggro);
         const r = Math.random() * aggro;
         // chance to block an incoming attack
         const threat = tgt.state === 'punch' || tgt.state === 'kick' || tgt.state === 'slam' || tgt.state === 'dive' || tgt.state === 'finisher';
@@ -1301,9 +1374,9 @@ export class BrawlEngine {
         f.ai.strafeSign = Math.random() < 0.5 ? -1 : 1;
       }
     } else {
-      // close the distance
-      const sprint = d > 5.5;
-      this.moveFighter(f, nx, nz, sprint, dt);
+      // close the distance, steering around teammates so nobody piles up
+      const sep = this.separationPush(f);
+      this.moveFighter(f, nx + sep.x * 1.15, nz + sep.z * 1.15, d > 6, dt);
     }
   }
 
@@ -1720,24 +1793,27 @@ export class BrawlEngine {
       v.grabbedBy = -1;
       const vx = clamp(f.pos.x + F.x * 1.85, -BOUND_X, BOUND_X);
       const vz = clamp(f.pos.z + F.z * 1.85, -BOUND_Z, BOUND_Z);
-      v.pos.set(vx, 0, vz);
-      v.vy = 0;
+      v.pos.set(vx, 0.2, vz);
+      v.vy = 7.6;
       v.yaw = f.yaw;
       v.state = 'stun';
       v.st = 0;
-      v.dur = 1.15;
+      v.dur = 1.7;
       v.downed = true;
-      v.vel.set(F.x * 4, 0, F.z * 4);
-      this.damage(v, 35 * f.dmgMul, f, { x: F.x, z: F.z }, 3, { heavy: true, downed: true, ignoreBlock: true });
-      // shockwave splash damage
+      v.vel.set(F.x * 12.5, 0, F.z * 12.5);
+      v.tumbleA = 0;
+      v.tumbleV = -(5 + Math.random() * 6);
+      v.bounce = 0;
+      this.damage(v, 52 * f.dmgMul, f, { x: F.x, z: F.z }, 6, { heavy: true, downed: true, ignoreBlock: true });
+      // shockwave splash damage hurls nearby bodies away
       for (const o of this.fighters) {
         if (o.id === v.id || o.id === f.id || o.team === f.team || !o.alive || o.state === 'grabbed' || o.state === 'ko' || o.state === 'climb') continue;
         const dx = o.pos.x - vx;
         const dz = o.pos.z - vz;
         const d = Math.hypot(dx, dz);
-        if (d < 3.3) {
+        if (d < 4.2) {
           const dd = d || 1;
-          this.damage(o, 9 * f.dmgMul, f, { x: dx / dd, z: dz / dd }, 6, { heavy: false, downed: false, ignoreBlock: true });
+          this.damage(o, 13 * f.dmgMul, f, { x: dx / dd, z: dz / dd }, 11, { heavy: true, downed: true, ignoreBlock: true });
         }
       }
       this.fx.shock(this.tmpV.set(vx, 0, vz), '#ffd166', 3.6, 0.45);
@@ -1757,6 +1833,7 @@ export class BrawlEngine {
     this.fx.shock(f.pos, color, 9.5, 0.75);
     this.fx.emit(this.tmpV.set(f.pos.x + F.x * 1.6, 0.4, f.pos.z + F.z * 1.6), color, 70, 15, 1.6);
     this.fx.emit(this.tmpV.set(f.pos.x, 1.0, f.pos.z), '#ffffff', 30, 11, 1.4);
+    this.blood.burst(f.pos.x + F.x * 1.6, 1.1, f.pos.z + F.z * 1.6, F.x, F.z, 46, 12);
     this.shake = 2.3;
     this.zoomKick = 1;
     this.excite = 1;
@@ -1769,7 +1846,13 @@ export class BrawlEngine {
       if (d < 9.5) {
         const dd = d || 1;
         const falloff = 1 - (d / 9.5) * 0.4;
-        this.damage(o, 88 * falloff * f.dmgMul, f, { x: dx / dd, z: dz / dd }, 21 * falloff, { heavy: true, downed: true, ignoreBlock: true });
+        this.damage(o, 190 * falloff * f.dmgMul, f, { x: dx / dd, z: dz / dd }, 28 * falloff, { heavy: true, downed: true, ignoreBlock: true });
+        // surreal shockwave: everyone caught flies outward in a radial blast
+        if (o.alive) {
+          o.vel.x += (dx / dd) * 17 * falloff;
+          o.vel.z += (dz / dd) * 17 * falloff;
+          o.vy = Math.max(o.vy, 8 * falloff);
+        }
         hits++;
       }
     }
@@ -1816,6 +1899,9 @@ export class BrawlEngine {
       // can still be hit
     }
 
+    // Global durability scaling: matches run ~3x longer and KOs are earned.
+    amount *= COMBAT_DURABILITY;
+
     let blocked = false;
     if (!opt.ignoreBlock && target.state === 'block') {
       const F = this.facingVec(target);
@@ -1849,6 +1935,18 @@ export class BrawlEngine {
 
     target.hp -= amount;
     target.hitFlash = 0.18;
+    if (!blocked) {
+      target.blood = Math.min(1, target.blood + amount * 0.045 + (opt.heavy ? 0.07 : 0.025));
+      this.blood.burst(
+        target.pos.x,
+        target.pos.y + 1.3,
+        target.pos.z,
+        dir.x,
+        dir.z,
+        Math.round(5 + amount * 2.2 + (opt.heavy ? 12 : 0)),
+        4 + knock * 0.6 + (opt.heavy ? 4 : 0)
+      );
+    }
     if (target.grabId >= 0) this.releaseGrab(target, true);
 
     if (from && from.isPlayer && from.team !== target.team && !blocked) {
@@ -1874,17 +1972,20 @@ export class BrawlEngine {
       return;
     }
 
-    target.vel.x += dir.x * knock;
-    target.vel.z += dir.z * knock;
+    // exaggerated arcade knockback: bodies fly and tumble off heavy shots
+    target.vel.x += dir.x * knock * 1.7;
+    target.vel.z += dir.z * knock * 1.7;
 
-    if (amount >= 11 || opt.heavy || knock >= 6) {
+    if (amount >= 9 || opt.heavy || knock >= 6) {
       target.state = 'stun';
       target.st = 0;
-      target.dur = opt.downed ? 1.05 : 0.5;
+      target.dur = opt.downed ? 1.55 : 0.62;
       target.downed = !!opt.downed;
       if (opt.heavy) {
-        target.vy = 3.2;
+        target.vy = (opt.downed ? 6.2 : 5.2) + Math.min(3, knock * 0.18);
         target.pos.y = Math.max(target.pos.y, 0.02);
+        target.tumbleA = 0;
+        target.tumbleV = (Math.random() < 0.5 ? -1 : 1) * (3 + Math.random() * 6);
       }
     } else if (target.state === 'punch' || target.state === 'kick' || target.state === 'block' || target.state === 'idle' || target.state === 'run' || target.state === 'air') {
       // flinch (light hit) — interrupt attacks
@@ -1903,9 +2004,15 @@ export class BrawlEngine {
     target.fallProgress = 0;
     const F = this.facingVec(target);
     target.fallDir = F.x * dir.x + F.z * dir.z > 0 ? 1 : -1;
-    target.vy = (heavy ? 6.2 : 4.6) + Math.min(4, knock * 0.22);
-    target.vel.x = dir.x * (knock * 0.9 + 5);
-    target.vel.z = dir.z * (knock * 0.9 + 5);
+    target.blood = 1;
+    this.blood.burst(target.pos.x, target.pos.y + 1.1, target.pos.z, dir.x, dir.z, 46, 9 + knock * 0.45);
+    this.blood.pool(target.pos.x + dir.x * 0.9, target.pos.z + dir.z * 0.9, 1.5 + Math.random() * 0.8);
+    target.vy = (heavy ? 11.5 : 8.4) + Math.min(6.5, knock * 0.32);
+    target.vel.x = dir.x * (knock * 1.5 + 9);
+    target.vel.z = dir.z * (knock * 1.5 + 9);
+    target.tumbleA = 0;
+    target.tumbleV = -(5.5 + Math.min(11, knock * 0.55)) * (0.55 + Math.random() * 0.9);
+    target.bounce = 0;
     target.grabId = -1;
     target.downed = false;
     if (target.grabbedBy >= 0) {
@@ -1934,13 +2041,28 @@ export class BrawlEngine {
 
   // ------------------------------------------------------------ per-state physics
   private integrateY(f: Fighter, dt: number) {
+    if (f.tumbleV !== 0) f.tumbleA += f.tumbleV * dt;
     if (f.pos.y > 0.0001 || f.vy > 0) {
       f.vy -= GRAVITY * dt;
       f.pos.y += f.vy * dt;
       if (f.pos.y <= 0) {
         f.pos.y = 0;
         const impactV = f.vy;
+        // hot-turf bounce: bodies skip off the grass before going limp
+        if (impactV < -7.5 && f.bounce < 1 && (f.state === 'stun' || f.state === 'air')) {
+          f.bounce++;
+          f.vy = -impactV * 0.38;
+          f.vel.x *= 0.82;
+          f.vel.z *= 0.82;
+          this.fx.emit(this.tmpV.set(f.pos.x, 0.12, f.pos.z), '#e3ecf5', 16, 4.5, 0.95);
+          this.shake = Math.max(this.shake, 0.34);
+          if (f.blood > 0.25) {
+            this.blood.pool(f.pos.x + (Math.random() - 0.5) * 0.6, f.pos.z + (Math.random() - 0.5) * 0.6, 0.8 + Math.random() * 0.5);
+          }
+          return;
+        }
         f.vy = 0;
+        f.bounce = 0;
         if (f.state === 'dive') {
           this.resolveDiveLanding(f);
         } else if (f.state === 'air') {
@@ -1949,9 +2071,25 @@ export class BrawlEngine {
           f.dur = 0;
           if (impactV < -6) this.fx.emit(this.tmpV.set(f.pos.x, 0.12, f.pos.z), '#cfd8e3', 8, 2.5, 0.7);
         } else if (f.state === 'stun' && impactV < -4) {
-          this.fx.emit(this.tmpV.set(f.pos.x, 0.12, f.pos.z), '#cfd8e3', 10, 3, 0.8);
-          this.shake = Math.max(this.shake, 0.2);
+          this.fx.emit(this.tmpV.set(f.pos.x, 0.12, f.pos.z), '#cfd8e3', 12, 3.4, 0.85);
+          this.shake = Math.max(this.shake, 0.24);
+          if (f.blood > 0.25 && Math.random() < 0.5) {
+            this.blood.pool(f.pos.x + (Math.random() - 0.5) * 0.5, f.pos.z + (Math.random() - 0.5) * 0.5, 0.9 + Math.random() * 0.5);
+          }
         }
+        if (f.state !== 'stun') {
+          f.tumbleA *= Math.exp(-9 * dt);
+          if (Math.abs(f.tumbleA) < 0.002) f.tumbleA = 0;
+          f.tumbleV = 0;
+        } else {
+          f.tumbleA *= Math.exp(-4 * dt);
+        }
+      }
+    } else {
+      f.tumbleA *= Math.exp(-9 * dt);
+      if (Math.abs(f.tumbleA) < 0.002) {
+        f.tumbleA = 0;
+        f.tumbleV = 0;
       }
     }
   }
@@ -1959,17 +2097,47 @@ export class BrawlEngine {
   private updateKO(f: Fighter, dt: number) {
     f.koT += dt;
     f.fallProgress = clamp(f.koT / 0.5, 0, 1);
+    f.tumbleA += f.tumbleV * dt;
     f.vy -= GRAVITY * dt;
     f.pos.y += f.vy * dt;
+    // flying KO'd bodies are bowling balls: anyone in the way gets flattened
+    const spd = Math.hypot(f.vel.x, f.vel.z);
+    if (spd > 4.2 && f.koT < 2.2) {
+      for (const o of this.fighters) {
+        if (o.id === f.id || o.team === f.team || !o.alive || o.state === 'ko' || o.state === 'grabbed' || o.state === 'climb') continue;
+        const dx = o.pos.x - f.pos.x;
+        const dz = o.pos.z - f.pos.z;
+        const d = Math.hypot(dx, dz);
+        if (d < 1.25 && Math.abs(o.pos.y - f.pos.y) < 1.3) {
+          const nx = dx / (d || 1);
+          const nz = dz / (d || 1);
+          this.damage(o, 10, null, { x: nx, z: nz }, 10 + spd * 0.55, { heavy: true, downed: true, ignoreBlock: true });
+          this.fx.emit(this.tmpV.set(o.pos.x, o.pos.y + 1.1, o.pos.z), '#ff5a6e', 16, 8, 1.05);
+          this.shake = Math.max(this.shake, 0.6);
+          f.vel.x *= 0.55;
+          f.vel.z *= 0.55;
+          break;
+        }
+      }
+    }
     if (f.pos.y <= 0) {
       f.pos.y = 0;
-      if (f.vy < -4.5) {
-        f.vy = -f.vy * 0.3;
-        this.fx.emit(this.tmpV.set(f.pos.x, 0.12, f.pos.z), '#cfd8e3', 12, 3.2, 0.9);
+      if (f.vy < -4) {
+        const impact = -f.vy;
+        f.vy = impact * 0.46;
+        f.vel.x *= 0.88;
+        f.vel.z *= 0.88;
+        this.fx.emit(this.tmpV.set(f.pos.x, 0.12, f.pos.z), '#cfd8e3', 14, 3.6, 0.95);
+        this.shake = Math.max(this.shake, Math.min(0.5, impact * 0.028));
+        if (impact > 5) {
+          this.blood.pool(f.pos.x + (Math.random() - 0.5) * 0.5, f.pos.z + (Math.random() - 0.5) * 0.5, 1.1 + Math.random() * 0.6);
+        }
       } else {
         f.vy = 0;
+        f.tumbleV = 0;
+        f.tumbleA *= Math.exp(-8 * dt);
       }
-      const fr = Math.exp(-5.5 * dt);
+      const fr = Math.exp(-4.6 * dt);
       f.vel.x *= fr;
       f.vel.z *= fr;
       if (Math.hypot(f.vel.x, f.vel.z) < 0.25) {
@@ -1977,7 +2145,7 @@ export class BrawlEngine {
         f.vel.z = 0;
       }
     } else {
-      const fr = Math.exp(-0.4 * dt);
+      const fr = Math.exp(-0.35 * dt);
       f.vel.x *= fr;
       f.vel.z *= fr;
     }
@@ -1985,17 +2153,25 @@ export class BrawlEngine {
     f.pos.z += f.vel.z * dt;
     if (f.pos.x > BOUND_X) {
       f.pos.x = BOUND_X;
-      f.vel.x *= -0.4;
+      f.vel.x *= -0.62;
+      if (spd > 6) this.shake = Math.max(this.shake, 0.35);
     } else if (f.pos.x < -BOUND_X) {
       f.pos.x = -BOUND_X;
-      f.vel.x *= -0.4;
+      f.vel.x *= -0.62;
+      if (spd > 6) this.shake = Math.max(this.shake, 0.35);
     }
     if (f.pos.z > BOUND_Z) {
       f.pos.z = BOUND_Z;
-      f.vel.z *= -0.4;
+      f.vel.z *= -0.62;
+      if (spd > 6) this.shake = Math.max(this.shake, 0.35);
     } else if (f.pos.z < -BOUND_Z) {
       f.pos.z = -BOUND_Z;
-      f.vel.z *= -0.4;
+      f.vel.z *= -0.62;
+      if (spd > 6) this.shake = Math.max(this.shake, 0.35);
+    }
+    // slow drip pool while the KO'd body lies on the turf
+    if (f.pos.y < 0.05 && f.koT < 2.6 && Math.random() < dt * 2.2) {
+      this.blood.pool(f.pos.x + (Math.random() - 0.5) * 0.9, f.pos.z + (Math.random() - 0.5) * 0.9, 0.55 + Math.random() * 0.45);
     }
   }
 
@@ -2015,7 +2191,18 @@ export class BrawlEngine {
       const rig = f.rig;
       rig.root.position.set(f.pos.x, f.pos.y, f.pos.z);
       rig.root.rotation.y = f.yaw;
+      rig.root.rotation.x = 0;
+      rig.root.rotation.z = 0;
+      // airborne ragdoll tumble
+      if (f.pos.y > 0.06 && (f.state === 'ko' || f.state === 'stun')) {
+        rig.root.rotation.x = f.tumbleA;
+        rig.root.rotation.z = f.tumbleA * 0.22;
+      }
       rig.root.scale.setScalar(f.scale);
+      if (f.blood !== f.bloodApplied) {
+        f.bloodApplied = f.blood;
+        applyBlood(rig, f.blood * 0.85);
+      }
       const isFP = f.isPlayer && this.camMode === 'first' && f.alive && f.state !== 'ko' && f.state !== 'grabbed';
       for (const hp of rig.headParts) hp.visible = !isFP;
 
