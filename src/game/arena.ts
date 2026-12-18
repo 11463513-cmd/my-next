@@ -58,10 +58,7 @@ export function buildArena(def: ArenaDef, quality: 'high' | 'low'): ArenaBuild {
   root.add(turf);
 
   // outer surround (trackside apron)
-  const apronMat = track(new THREE.MeshStandardMaterial({ color: def.apron, roughness: 0.9 }));
-  const apron = new THREE.Mesh(track(new THREE.RingGeometry(1, 1, 4)), apronMat);
-  apron.visible = false;
-  root.add(apron);
+  const apronMat = track(new THREE.MeshStandardMaterial({ color: def.hemiGround, roughness: 0.9 }));
   const apronRing = new THREE.Mesh(track(new THREE.PlaneGeometry(140, 96)), apronMat);
   apronRing.rotation.x = -Math.PI / 2;
   apronRing.position.y = -0.03;
@@ -116,7 +113,7 @@ export function buildArena(def: ArenaDef, quality: 'high' | 'low'): ArenaBuild {
   }
 
   // ------------------------------------------------------------ CORNER FLAGS
-  const flagMat = track(new THREE.MeshStandardMaterial({ color: def.neonA, emissive: def.neonA, emissiveIntensity: 0.6, side: THREE.DoubleSide, roughness: 0.6 }));
+  const flagMat = track(new THREE.MeshStandardMaterial({ color: def.neon[0], emissive: def.neon[0], emissiveIntensity: 0.6, side: THREE.DoubleSide, roughness: 0.6 }));
   const poleGeo = track(new THREE.CylinderGeometry(0.028, 0.028, 1.55, 6));
   const poleMat = track(new THREE.MeshStandardMaterial({ color: 0xe8eefc, roughness: 0.4, metalness: 0.3 }));
   const flagGeo = track(new THREE.PlaneGeometry(0.52, 0.36));
@@ -169,14 +166,14 @@ export function buildArena(def: ArenaDef, quality: 'high' | 'low'): ArenaBuild {
   }
 
   // ------------------------------------------------------------ STANDS + CROWD
-  const concreteMat = track(new THREE.MeshStandardMaterial({ color: def.standColor, roughness: 0.92, metalness: 0.05 }));
+  const concreteMat = track(new THREE.MeshStandardMaterial({ color: def.concrete, roughness: 0.92, metalness: 0.05 }));
   const crowdMat = track(new THREE.MeshLambertMaterial({ color: 0xffffff }));
   const crowdGeo = track(new THREE.BoxGeometry(0.46, 0.78, 0.42));
   const unitBox = track(new THREE.BoxGeometry(1, 1, 1));
   const crowdSets: CrowdSet[] = [];
-  const palette = def.crowdColors.map((c) => new THREE.Color(c));
-  const neonA = new THREE.Color(def.neonA);
-  const neonB = new THREE.Color(def.neonB);
+  const palette = def.crowd.map((c) => new THREE.Color(c));
+  const neonA = new THREE.Color(def.neon[0]);
+  const neonB = new THREE.Color(def.neon[1]);
   const dummy = new THREE.Object3D();
   const tmpColor = new THREE.Color();
   const rnd = mulberry32(1337 + def.id.length * 97);
@@ -268,7 +265,7 @@ export function buildArena(def: ArenaDef, quality: 'high' | 'low'): ArenaBuild {
 
     // neon trim bars (front top of each tier)
     const neonMat = track(
-      new THREE.MeshStandardMaterial({ color: 0x111111, emissive: def.neonA, emissiveIntensity: 2.2, roughness: 0.4, toneMapped: false })
+      new THREE.MeshStandardMaterial({ color: 0x111111, emissive: def.neon[0], emissiveIntensity: 2.2, roughness: 0.4, toneMapped: false })
     );
     neonMats.push(neonMat);
     const trim = new THREE.Mesh(unitBox, neonMat);
@@ -277,7 +274,7 @@ export function buildArena(def: ArenaDef, quality: 'high' | 'low'): ArenaBuild {
     grp.add(trim);
 
     const neonMat2 = track(
-      new THREE.MeshStandardMaterial({ color: 0x111111, emissive: def.neonB, emissiveIntensity: 2.0, roughness: 0.4, toneMapped: false })
+      new THREE.MeshStandardMaterial({ color: 0x111111, emissive: def.neon[1], emissiveIntensity: 2.0, roughness: 0.4, toneMapped: false })
     );
     neonMats.push(neonMat2);
     const trim2 = new THREE.Mesh(unitBox, neonMat2);
@@ -333,7 +330,13 @@ export function buildArena(def: ArenaDef, quality: 'high' | 'low'): ArenaBuild {
 
   // ------------------------------------------------------------ BACKDROP
   {
-    const kind = def.backdrop;
+    const kind: 'city' | 'neon' | 'glacier' | 'favela' | 'none' = def.extras.crystals
+      ? 'glacier'
+      : def.extras.shacks
+        ? 'favela'
+        : def.id === 'champions'
+          ? 'neon'
+          : 'city';
     if (kind === 'city' || kind === 'neon') {
       const count = kind === 'city' ? 46 : 30;
       const geo = track(new THREE.BoxGeometry(1, 1, 1));
@@ -357,7 +360,7 @@ export function buildArena(def: ArenaDef, quality: 'high' | 'low'): ArenaBuild {
       root.add(towers);
 
       // skyline beacon spires
-      const spireMat = track(new THREE.MeshBasicMaterial({ color: def.neonB, toneMapped: false }));
+      const spireMat = track(new THREE.MeshBasicMaterial({ color: def.neon[1], toneMapped: false }));
       for (let i = 0; i < 10; i++) {
         const ang = (i / 10) * Math.PI * 2 + 0.3;
         const rad = 96 + rnd() * 20;
@@ -406,9 +409,10 @@ export function buildArena(def: ArenaDef, quality: 'high' | 'low'): ArenaBuild {
   }
 
   // arena perimeter wall for cage-style venues
-  if (def.wallHeight > 0) {
+  const wallH = def.extras.cage ? 6.2 : def.id === 'underground' ? 4.2 : 0;
+  if (wallH > 0) {
     const wallMat = track(new THREE.MeshStandardMaterial({ color: 0x1c2030, roughness: 0.85, metalness: 0.2 }));
-    const h = def.wallHeight;
+    const h = wallH;
     for (const sz of [-1, 1] as const) {
       const w = new THREE.Mesh(unitBox, wallMat);
       w.scale.set(120, h, 0.6);
@@ -424,11 +428,11 @@ export function buildArena(def: ArenaDef, quality: 'high' | 'low'): ArenaBuild {
   }
 
   // ------------------------------------------------------------ LIGHTS
-  const hemi = new THREE.HemisphereLight(def.lightA, def.apron, def.hemiIntensity);
+  const hemi = new THREE.HemisphereLight(def.hemiSky, def.hemiGround, def.hemiIntensity);
   root.add(hemi);
 
   const sun = new THREE.DirectionalLight(def.sunColor, def.sunIntensity);
-  sun.position.set(def.sunDir[0], def.sunDir[1], def.sunDir[2]);
+  sun.position.set(def.sunPos[0], def.sunPos[1], def.sunPos[2]);
   sun.castShadow = true;
   sun.shadow.mapSize.set(quality === 'high' ? 1024 : 512, quality === 'high' ? 1024 : 512);
   sun.shadow.camera.left = -58;
@@ -444,10 +448,10 @@ export function buildArena(def: ArenaDef, quality: 'high' | 'low'): ArenaBuild {
   // stadium spotlights
   const spotCount = quality === 'high' ? 4 : 2;
   const spots: { pos: [number, number, number]; color: string }[] = [
-    { pos: [-40, 36, -34], color: def.neonA },
-    { pos: [40, 36, 34], color: def.neonB },
-    { pos: [40, 36, -34], color: def.lightA },
-    { pos: [-40, 36, 34], color: def.lightA },
+    { pos: [-40, 36, -34], color: def.neon[0] },
+    { pos: [40, 36, 34], color: def.neon[1] },
+    { pos: [40, 36, -34], color: def.spotColor },
+    { pos: [-40, 36, 34], color: def.spotColor },
   ];
   const lampMat = track(new THREE.MeshBasicMaterial({ color: 0xfff6e0, toneMapped: false }));
   const lampGeo = track(new THREE.PlaneGeometry(7, 2.2));
@@ -578,9 +582,9 @@ function makeLedTexture(def: ArenaDef, repeatX: number): THREE.CanvasTexture {
   cv.height = 64;
   const c = cv.getContext('2d')!;
   const g = c.createLinearGradient(0, 0, 1024, 0);
-  g.addColorStop(0, def.neonA);
+  g.addColorStop(0, def.neon[0]);
   g.addColorStop(0.5, def.skyMid);
-  g.addColorStop(1, def.neonB);
+  g.addColorStop(1, def.neon[1]);
   c.fillStyle = g;
   c.fillRect(0, 0, 1024, 64);
   c.fillStyle = 'rgba(4,6,16,0.42)';
