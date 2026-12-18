@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { teamById } from '../game/data';
 import type { ActionName, HudSnapshot, MatchConfig, RadarDot, TeamDef } from '../game/types';
 import Joystick from './Joystick';
@@ -236,7 +236,7 @@ function TopButton({
   active,
   tone = '#22e6ff',
 }: {
-  children: React.ReactNode;
+  children: ReactNode;
   onClick: () => void;
   active?: boolean;
   tone?: string;
@@ -534,7 +534,7 @@ export default function MatchHud({
             </div>
 
             <div className="mt-3 flex items-center justify-center gap-2 text-[10px] sm:text-xs tracking-[0.18em] text-white/55">
-              <TeamDot team={loserTeam} size="sm" opacity />
+              <TeamDot team={loserTeam} size="sm" />
               <span>
                 {loserTeam.short} ELIMINATED · {hud.aliveA} vs {hud.aliveB} ON THE BOARD
               </span>

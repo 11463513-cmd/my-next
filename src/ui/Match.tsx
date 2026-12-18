@@ -193,9 +193,9 @@ export default function Match({ config, onExit }: Props) {
     joyRef.current.x = 0;
     joyRef.current.y = 0;
     blockTouchRef.current = false;
-    engineRef.current?.setupInputReset?.();
     engineRef.current?.requestRematch();
-  }, []);
+    applyInput();
+  }, [applyInput]);
 
   return (
     <div className="fixed inset-0 overflow-hidden bg-[#05060f]">
