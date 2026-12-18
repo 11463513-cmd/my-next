@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { ArenaDef } from './types';
-import { PITCH_HX, PITCH_HZ, GOAL_H, GOAL_HZ, GOAL_DEPTH } from './constants';
+import { PITCH_HX, PITCH_HZ, GOAL_X, GOAL_H, GOAL_HZ, GOAL_DEPTH } from './constants';
 
 export interface ArenaBuild {
   root: THREE.Group;

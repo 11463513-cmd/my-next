@@ -324,7 +324,7 @@ export default function MatchHud({
         <div className="glass-strong rounded-2xl px-2.5 sm:px-4 py-1.5 flex items-center gap-2 sm:gap-3">
           <TeamDot team={teamA} size="sm" />
           <div className="flex items-center gap-1 sm:gap-1.5">
-            <span className="hidden xs:inline sm:inline font-hud text-[10px] tracking-[0.22em] text-cyan-200/85">ALIVE</span>
+            <span className="hidden sm:inline font-hud text-[10px] tracking-[0.22em] text-cyan-200/85">ALIVE</span>
             <span className="font-display text-2xl sm:text-3xl leading-none text-white text-stroke">{hud.aliveA}</span>
             <span className="font-display text-base sm:text-xl leading-none text-hot px-0.5">VS</span>
             <span className="font-display text-2xl sm:text-3xl leading-none text-white text-stroke">{hud.aliveB}</span>

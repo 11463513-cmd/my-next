@@ -821,7 +821,7 @@ export class BrawlEngine {
       // vertical physics
       this.integrateY(f, dt);
       // state expiry
-      if (f.state !== 'block' && f.state !== 'air' && f.state !== 'idle' && f.state !== 'run' && f.state !== 'ko' && f.st >= f.dur) {
+      if (f.state !== 'block' && f.state !== 'air' && f.state !== 'idle' && f.state !== 'run' && f.st >= f.dur) {
         if (f.state === 'slam') this.releaseGrab(f, true);
         f.state = 'idle';
         f.st = 0;
@@ -2098,7 +2098,7 @@ export class BrawlEngine {
   private updateCamera(dt: number) {
     const cam = this.camera;
     const f = this.ctrl();
-    const useFP = this.camMode === 'first' && f.alive && f.state !== 'grabbed' && f.state !== 'ko' && f.state !== 'grabbed';
+    const useFP = this.camMode === 'first' && f.alive && f.state !== 'ko';
 
     if (this.phase === 'over' && this.camMode === 'third') {
       this.camYaw += dt * 0.22;

@@ -824,7 +824,6 @@ export function animateRig(rig: PlayerRig, a: AnimInput, dt: number) {
         p.tx = 0;
         p.tz = 0;
         p.bodyRotZ = 0;
-        p.speed = 0;
       }
       break;
     }
@@ -859,7 +858,6 @@ export function animateRig(rig: PlayerRig, a: AnimInput, dt: number) {
       p.frx = -0.5;
       p.llx = 0.3 * e;
       p.lrx = -0.45 * e;
-      p.rlx = 0;
       p.lrz = 0.25 * e;
       p.slx = 0.5 * e;
       p.srx = 0.2 * e;
