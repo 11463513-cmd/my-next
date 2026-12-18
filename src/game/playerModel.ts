@@ -68,7 +68,21 @@ export interface PlayerRig {
   outline: THREE.Mesh;
   phase: number;
   clock: number;
+  bloodMats: THREE.MeshStandardMaterial[];
+  baseBloodColors: THREE.Color[];
   disposables: Array<{ dispose(): void }>;
+}
+
+const BLOOD_TINT = new THREE.Color('#6a0a12');
+
+/** Blood stains soak into the kit progressively as the fighter bleeds. */
+export function applyBlood(rig: PlayerRig, level: number) {
+  const l = Math.min(0.82, Math.max(0, level));
+  for (let i = 0; i < rig.bloodMats.length; i++) {
+    const m = rig.bloodMats[i];
+    m.color.copy(rig.baseBloodColors[i]).lerp(BLOOD_TINT, l);
+    m.roughness = 0.8 + l * 0.15;
+  }
 }
 
 function jerseyTexture(look: RigLook, back: boolean): THREE.CanvasTexture {
@@ -482,8 +496,25 @@ export function createPlayerRig(look: RigLook): PlayerRig {
 
   overlay.add(ring, barGroup, marker, outline);
 
+  const bloodMats: THREE.MeshStandardMaterial[] = [];
+  const seenMats = new Set<THREE.Material>();
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const mt of mats) {
+      const sm = mt as THREE.MeshStandardMaterial;
+      if (sm && (sm as THREE.MeshStandardMaterial).isMeshStandardMaterial && !seenMats.has(sm)) {
+        seenMats.add(sm);
+        bloodMats.push(sm);
+      }
+    }
+  });
+  const baseBloodColors = bloodMats.map((m) => m.color.clone());
   const rig: PlayerRig = {
     root,
+    bloodMats,
+    baseBloodColors,
     body,
     torso,
     head,
